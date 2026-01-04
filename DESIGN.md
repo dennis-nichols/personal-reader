@@ -40,9 +40,12 @@ A mobile-first web application for reading PDFs with an e-reader experience, opt
   - Extracted text/structure (JSON)
 
 #### Hosting & Deployment
-- **Backend**: Google Cloud Run (serverless, auto-scaling)
-- **Frontend**: Vercel or Google Cloud Storage + CDN
+- **Application**: Google Cloud Run (serves both frontend and backend)
+  - Express server serves built React app as static files
+  - Same container handles API requests and serves frontend
+  - Monorepo structure (frontend + backend in same repo)
 - **CI/CD**: GitHub Actions
+  - Build React app → Build Docker image → Deploy to Cloud Run
 
 ## Data Model
 
@@ -338,7 +341,7 @@ PUT    /api/preferences
 - [ ] Loading states and error handling
 - [ ] Document library management
 - [ ] Search within document
-- [ ] Deploy to Google Cloud Run + Vercel
+- [ ] Create Dockerfile and deploy to Google Cloud Run
 
 ### Phase 5: Future Enhancements
 - [ ] Inline image support
@@ -358,33 +361,54 @@ PUT    /api/preferences
 - Gemini API key (optional, for enhanced structure detection)
 ```
 
+### Project Structure
+
+```
+personal-reader/
+├── frontend/               # React + Vite app
+│   ├── src/
+│   ├── public/
+│   ├── package.json
+│   └── vite.config.js
+├── backend/                # Express API server
+│   ├── src/
+│   │   ├── routes/
+│   │   ├── services/
+│   │   └── server.js
+│   └── package.json
+├── Dockerfile              # Multi-stage build
+├── .dockerignore
+├── package.json            # Root package.json for scripts
+└── README.md
+```
+
 ### Environment Variables
 
 ```env
-# Frontend (.env)
+# .env (used by both frontend build and backend runtime)
 VITE_SUPABASE_URL=your_supabase_url
 VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
-VITE_API_URL=http://localhost:3000
 
-# Backend (.env)
+# Backend-only variables
 SUPABASE_URL=your_supabase_url
 SUPABASE_SERVICE_KEY=your_supabase_service_key
 GEMINI_API_KEY=your_gemini_api_key (optional)
-PORT=3000
-NODE_ENV=development
+PORT=8080
+NODE_ENV=production
 ```
 
 ## Estimated Costs
 
 ### Development (Free Tier)
 - Supabase: Free tier (500MB database, 1GB storage)
-- Vercel: Free tier (hobby projects)
-- Google Cloud Run: Free tier (2M requests/month)
+- Google Cloud Run: Free tier (2M requests/month, 360k GB-seconds)
 
 ### Production (Low Usage ~1000 users)
 - Supabase: ~$25/month (Pro plan)
-- Google Cloud Run: ~$10-20/month
-- Total: ~$35-45/month
+- Google Cloud Run: ~$5-15/month (single service, minimal CPU/memory)
+- Total: ~$30-40/month
+
+**Note**: Monorepo deployment is simpler and cheaper than split frontend/backend
 
 ## Security Considerations
 
@@ -413,10 +437,10 @@ If you want even more lightweight (no backend server):
 - PDF Processing: PDF.js (client-side)
 - Storage: Supabase only (no custom backend)
 - Processing: All done in browser
-- Hosting: Vercel/Netlify (free)
+- Hosting: Google Cloud Storage as static site
 
-**Pros**: Simpler deployment, no server costs
-**Cons**: Less reliable structure extraction, slower processing for large PDFs
+**Pros**: Simpler deployment, lower costs (just static hosting)
+**Cons**: Less reliable structure extraction, slower processing for large PDFs, no Gemini API integration
 
 ## Recommendation
 
@@ -433,13 +457,64 @@ The total stack is still minimal:
 - Database: Supabase (managed)
 - Hosting: Serverless (auto-scaling)
 
+## Deployment Architecture
+
+### Docker Multi-Stage Build
+
+```dockerfile
+# Stage 1: Build frontend
+FROM node:20-alpine AS frontend-build
+WORKDIR /app/frontend
+COPY frontend/package*.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
+# Stage 2: Build backend and serve
+FROM node:20-alpine
+WORKDIR /app
+COPY backend/package*.json ./
+RUN npm ci --production
+COPY backend/ ./
+
+# Copy built frontend
+COPY --from=frontend-build /app/frontend/dist ./public
+
+EXPOSE 8080
+CMD ["node", "src/server.js"]
+```
+
+### Express Server Setup
+
+```javascript
+// backend/src/server.js
+const express = require('express');
+const path = require('path');
+
+const app = express();
+
+// API routes
+app.use('/api', require('./routes'));
+
+// Serve static frontend files
+app.use(express.static(path.join(__dirname, '../public')));
+
+// All other routes serve index.html (SPA)
+app.get('*', (req, res) => {
+  res.sendFile(path.join(__dirname, '../public/index.html'));
+});
+
+const PORT = process.env.PORT || 8080;
+app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+```
+
 ## Next Steps
 
 1. Set up Supabase project and configure database
-2. Initialize frontend and backend repositories
+2. Initialize monorepo structure with frontend and backend
 3. Implement basic upload + extraction flow
 4. Build mobile-optimized reader UI
 5. Add customization features
-6. Deploy and test
+6. Create Dockerfile and deploy to Google Cloud Run
 
 Would you like me to proceed with implementation of this design?
